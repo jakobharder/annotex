@@ -1,11 +1,12 @@
 
-#define ANNOTEX_VERSION "1.2.0"
+#define ANNOTEX_VERSION "1.3.0"
 #define BC7ENC_VERSION "1.08"
 
 #if _OPENMP
 #include <omp.h>
 #endif
 
+#include <sys/stat.h>
 #include <string>
 #include <memory>
 #include "../rdo_bc_encoder.h"
@@ -52,7 +53,7 @@ static string swapEnding(const string& filePath, const string& oldEnding, const 
 
 static bool endsWith(const std::string& filePath, const std::string& ending)
 {
-	return 0 == filePath.compare(filePath.length() - ending.length(), ending.length(), ending);
+	return filePath.size() >= ending.size() && 0 == filePath.compare(filePath.length() - ending.length(), ending.length(), ending);
 }
 
 string swapExtension(const string& filePath, const string& newExtension, bool stripPath) {
@@ -79,6 +80,7 @@ bool parseArguments(int argc, char* argv[], rdo_bc::rdo_bc_params& rp, AnnotexPa
 	annotexParameters.outputToCurrentDir = true;
 	annotexParameters.format = AnnotexFormat::Auto;
 	annotexParameters.lods = 0;
+	annotexParameters.pixel_format_bpp = 8;
 
 
 	for (int i = 0; i < argc; i++)

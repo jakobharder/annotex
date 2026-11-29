@@ -1,0 +1,89 @@
+name: Native builds
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: darwin-arm64
+          - os: ubuntu-22.04
+            target: linux-x64
+          - os: windows-2022
+            target: win32-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Configure portable executable
+        run: |
+          flags=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            flags+=(-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0)
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            flags+=("-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc")
+          else
+            flags+=(-A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded)
+          fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=TRUE "${flags[@]}"
+      - run: cmake --build build --config Release --parallel 2
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - run: cmake --install build --config Release --prefix dist
+      - name: Package native executable
+        run: python tools/package.py --binary "dist/bin/annotex${{ runner.os == 'Windows' && '.exe' || '' }}" --target "${{ matrix.target }}" --output "dist/annotex-${{ matrix.target }}.zip"
+      - name: Test the extracted release archive
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import subprocess, sys
+          archive = Path('dist/annotex-${{ matrix.target }}.zip')
+          with ZipFile(archive) as package:
+              package.extractall('package-test')
+          binary = Path('package-test/annotex-${{ matrix.target }}/annotex' + ('.exe' if sys.platform == 'win32' else ''))
+          binary.chmod(0o755)
+          subprocess.run([sys.executable, 'tests/conversions.py', str(binary)], check=True)
+          PY
+      - name: Inspect Linux runtime dependencies
+        if: runner.os == 'Linux'
+        run: ldd dist/bin/annotex
+      - name: Inspect macOS runtime dependencies
+        if: runner.os == 'macOS'
+        run: otool -L dist/bin/annotex
+      - uses: actions/upload-artifact@v4
+        with:
+          name: annotex-${{ matrix.target }}
+          path: |
+            dist/annotex-*.zip
+            dist/annotex-*.sha256
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/jakob/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: annotex-*
+          path: release-packages
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: annotex 1.3.0
+          draft: true
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            release-packages/*.zip
+            release-packages/*.sha256
